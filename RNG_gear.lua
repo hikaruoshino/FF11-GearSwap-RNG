@@ -104,23 +104,7 @@ function init_gear_sets()
     sets.engaged.dual11= {waist="霊亀腰帯",left_ear="エアバニピアス",}
     
     -- 二刀流 21 (サポ踊)
-    sets.engaged.dual21= set_combine(sets.engaged.dual11,{back={ name="カムラスマント", augments={'DEX+20','Accuracy+20 Attack+20','DEX+10','"Dual Wield"+10','Phys. dmg. taken-10%',}},})
-
-    -- バフがあるときの装備
-    sets.buff['ダブルショット']       = set_combine(sets.midcast.RA,{
-    head="ＡＭガペット+2",
-    body="ＡＲジャーキン+4",
-    hands="オショシグローブ+1",
-    legs="オショシトラウザ+1",
-    feet="オショシレギンス+1",
-    neck={ name="スカウトゴルゲ+2", augments={'Path: A',}},
-    waist="イェマヤベルト",
-    left_ear="デディションピアス",
-    right_ear="テロスピアス",
-    left_ring="カコエシクリング+1",
-    right_ring="昏黄の指輪",
-    back={ name="ベレナスケープ", augments={'AGI+20','Rng.Acc.+20 Rng.Atk.+20','AGI+10','"Store TP"+10',}},
-        })
+    sets.engaged.dual21= set_combine(sets.engaged.dual11,{})
 
     --FC
     sets.precast.FC = {
@@ -150,7 +134,6 @@ function init_gear_sets()
 
     -- WS (近接物理ダメージ)
     sets.precast.WS.Damage = {
-    ammo="ホクスボクアロー",
     head="ニャメヘルム",
     body="ニャメメイル",
     hands="ニャメガントレ",
@@ -188,7 +171,7 @@ function init_gear_sets()
         hands="ニャメガントレ",
         legs="ニャメフランチャ",
         feet="ニャメソルレット",
-        neck={ name="コモドアチャーム+2", augments={'Path: A',}},
+        neck="シビルスカーフ",
         waist="オルペウスサッシュ",
         left_ear={ name="胡蝶のイヤリング", augments={'Accuracy+4','TP Bonus +250',}},
         right_ear="フリオミシピアス",
@@ -272,6 +255,22 @@ function init_gear_sets()
     right_ring="シーリチリング+1",
     back={ name="ベレナスケープ", augments={'AGI+20','Rng.Acc.+20 Rng.Atk.+20','AGI+10','"Store TP"+10',}},
     }
+
+    -- バフがあるときの装備 (sets.midcast.RA を継承するため後ろで定義)
+    sets.buff['ダブルショット']       = set_combine(sets.midcast.RA,{
+    head="ＡＭガペット+2",
+    body="ＡＲジャーキン+4",
+    hands="オショシグローブ+1",
+    legs="オショシトラウザ+1",
+    feet="オショシレギンス+1",
+    neck={ name="スカウトゴルゲ+2", augments={'Path: A',}},
+    waist="イェマヤベルト",
+    left_ear="デディションピアス",
+    right_ear="テロスピアス",
+    left_ring="カコエシクリング+1",
+    right_ring="昏黄の指輪",
+    back={ name="ベレナスケープ", augments={'AGI+20','Rng.Acc.+20 Rng.Atk.+20','AGI+10','"Store TP"+10',}},
+        })
 
     -- 遠隔攻撃
     sets.midcast.RA.Double = {

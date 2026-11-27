@@ -13,7 +13,6 @@ local res = require('resources')
 -- ホバーショットの位置の記録用 (hovershot アドオンと同じ基準で判定する)
 local last_shot_pos = nil       -- 前回、実際に撃ち終わった位置 {x, y}。nil なら次の1発目は判定しない
 local last_shot_target = nil    -- 前回撃った敵の id (敵が変わったら層はリセット)
-local hover_move_success = false
 
 local function reset_hover_shot()
     last_shot_pos = nil
@@ -55,7 +54,7 @@ function get_item_id_by_name(name)
     local cached = item_id_cache[name]
     if cached ~= nil then return cached or nil end
     for id, item in pairs(res.items) do
-        if item and item.name == name then
+        if item and (item.name == name or item.ja == name or item.en == name) then
             item_id_cache[name] = id
             return id
         end
@@ -64,31 +63,59 @@ function get_item_id_by_name(name)
     return nil
 end
 
+-- 遠隔武器の種別 (res の range_type: 'Gun' / 'Bow' / 'Crossbow')。名前が res に無ければ nil。
+-- 矢弾の選択と DistancePlus の切り替えは、どちらもこの関数で武器の種別を決める
+local function range_type_of(item_name)
+    local item_id = get_item_id_by_name(item_name)
+    local item = item_id and res.items[item_id]
+    return item and item.range_type or nil
+end
+
+-- 武器の種別ごとの、物理の矢弾 (gear の名前) と、その種別に使える矢弾の種類 (res の ammo_type)
+local PHYSICS_AMMO_KEY = {Gun = 'GunPhysics', Bow = 'BowPhysics', Crossbow = 'CrossbowPhysics'}
+local AMMO_TYPE_FOR = {Gun = 'Bullet', Bow = 'Arrow', Crossbow = 'Bolt'}
+local HAUKSBOK_AMMO = {['ホクスボクアロー'] = true, ['ホクスボクブレット'] = true}
+
+-- 今の矢弾が、この種別の遠隔武器で撃てるか (ホクスボクの矢弾は遠隔攻撃・遠隔 WS には使わない)
+local function ammo_fits(r_type, ammo_name)
+    if not ammo_name or ammo_name == 'empty' or HAUKSBOK_AMMO[ammo_name] then return false end
+    local item_id = get_item_id_by_name(ammo_name)
+    local item = item_id and res.items[item_id]
+    return item ~= nil and item.ammo_type ~= nil and item.ammo_type == AMMO_TYPE_FOR[r_type]
+end
+
 -------------------------------------------------------------------
 -- 遠隔攻撃の矢弾の自動選択 (銃・弓・クロスボウ)
 -------------------------------------------------------------------
 function job_post_pretarget(spell, action, spellMap, eventArgs)
-    -- 高価なホクスボクアロー/ブレットを通常射撃で撃ってしまわないよう、装備中なら外す
-    if (player.equipment.ammo == 'ホクスボクアロー' or player.equipment.ammo == 'ホクスボクブレット')
-        and spell.name ~= 'サベッジブレード' and spell.name ~= 'イオリアンエッジ' then
-        send_command('input /equip ammo')
+    if not spell then return end
+    local ammo_chosen = false
+    local equipped_ammo = player and player.equipment and player.equipment.ammo
+    local equipped_range = player and player.equipment and player.equipment.range
+
+    -- 通常射撃と遠隔 WS (射撃・弓術): 発動の前に、装備中の遠隔武器に合う矢弾を選ぶ。
+    --   通常射撃はいつも物理の矢弾にする。遠隔 WS は、今の矢弾が武器に合わない (外れている・ホクスボク・種類違い) ときだけ
+    --   物理の矢弾にする (近接 WS の後処理が矢弾を外したあとでも撃てるように)
+    if is_hover_shot_action(spell) then
+        local r_type = gear and range_type_of(equipped_range)
+        local key = r_type and PHYSICS_AMMO_KEY[r_type]
+        local physics = key and gear[key]
+        if physics and (spell.action_type == 'Ranged Attack' or not ammo_fits(r_type, equipped_ammo)) then
+            equip({ammo = physics.name})
+            ammo_chosen = true
+        end
+    elseif spell.name == 'サベッジブレード' and gear and gear['ホクスボクアロー'] then
+        equip({ammo=gear['ホクスボクアロー'].name})
+        ammo_chosen = true
+    elseif spell.name == 'イオリアンエッジ' and gear and gear['ホクスボクブレット'] then
+        equip({ammo=gear['ホクスボクブレット'].name})
+        ammo_chosen = true
     end
 
-    if spell.action_type == 'Ranged Attack' then
-        local range_item = player.equipment.range
-        if range_item and gear then
-            local item_id = get_item_id_by_name(range_item)
-            if item_id and res.items[item_id] then
-                local r_type = res.items[item_id].range_type
-                if r_type == "Gun" and gear.GunPhysics then equip({ammo = gear.GunPhysics.name})
-                elseif r_type == "Bow" and gear.BowPhysics then equip({ammo = gear.BowPhysics.name})
-                elseif r_type == "Crossbow" and gear.CrossbowPhysics then equip({ammo = gear.CrossbowPhysics.name}) end
-            end
-        end
-    elseif spell.name == 'サベッジブレード' and gear['ホクスボクアロー'] then
-        equip({ammo=gear['ホクスボクアロー'].name})
-    elseif spell.name == 'イオリアンエッジ' and gear['ホクスボクブレット'] then
-        equip({ammo=gear['ホクスボクブレット'].name})
+    -- 高価なホクスボクアロー/ブレットの通常射撃・遠隔 WS での暴発を防ぐ
+    -- (上で矢弾を選んだときは送らない。遅れて届く「外す」命令で、選んだ矢弾まで外さないため)
+    if not ammo_chosen and equipped_ammo and HAUKSBOK_AMMO[equipped_ammo] then
+        send_command('input /equip ammo')
     end
 end
 
@@ -100,6 +127,14 @@ function job_precast(spell, action, spellMap, eventArgs)
 
     -- 遠隔攻撃 (RA) または射撃・弓術 WS を撃つ直前の判定 (近接 WS は対象外)
     if is_hover_shot_action(spell) then
+        -- 射撃の開始時に、まだホクスボクの矢弾を着ている (物理の矢弾を選べなかった) なら撃たない
+        if player and player.equipment and HAUKSBOK_AMMO[player.equipment.ammo] then
+            eventArgs.cancel = true
+            cancel_spell()
+            add_to_chat(123, '[RNG.lua] ホクスボクの矢弾を装備しているため、射撃を止めました (物理の矢弾が見つかりません)')
+            return
+        end
+
         -- 自分の今の座標を取得
         local p_mob = windower.ffxi.get_mob_by_target('me')
 
@@ -111,10 +146,8 @@ function job_precast(spell, action, spellMap, eventArgs)
             local dist = math.sqrt((p_mob.x - last_shot_pos.x)^2 + (p_mob.y - last_shot_pos.y)^2)
 
             if dist >= 1.0 then
-                hover_move_success = true
                 add_to_chat(6, '[Hover OK] 移動距離: ' .. string.format("%.2f", dist) .. ' Ym (スタックを維持して射撃)')
             else
-                hover_move_success = false
                 add_to_chat(123, '[Hover NG] 移動距離: ' .. string.format("%.2f", dist) .. ' Ym (1 Ym 未満のため射撃をキャンセルしました)')
                 
                 -- 1 Ym 動けていないときは、遠隔攻撃をキャンセルして層を守る
@@ -153,8 +186,9 @@ function job_post_aftercast(spell, action, spellMap, eventArgs)
         end
     end
 
-    -- 近接 WS のあとは、高価な矢弾をすぐ外す
-    if spell.name == 'サベッジブレード' or spell.name == 'イオリアンエッジ' then
+    -- 近接 WS のあとやホクスボク矢弾が残っている場合は外す
+    local equipped_ammo = player and player.equipment and player.equipment.ammo
+    if spell.name == 'サベッジブレード' or spell.name == 'イオリアンエッジ' or (equipped_ammo and HAUKSBOK_AMMO[equipped_ammo]) then
         send_command('input /equip ammo')
     end
 end
@@ -175,8 +209,8 @@ end)
 -- 装備している遠隔武器・遠隔武器の切り替えに合わせた DistancePlus の自動切り替え (DistancePlus が必要)
 -------------------------------------------------------------------
 -- `gs c cycle RangeWeapons` で遠隔武器が変わった瞬間に、
--- DistancePlus の `//dp gun` / `//dp bow` を送る。
--- DistancePlus は `//dp gun` を受けるたびにチャットへ 5 行出す。装備・状態の更新のたびに送るとチャットが流れるので、
+-- DistancePlus の `//dp gun` / `//dp bow` / `//dp xbow` を送る。
+-- DistancePlus はコマンドを受けるたびにチャットへ 5 行出す。装備・状態の更新のたびに送るとチャットが流れるので、
 -- 直前に送った種別を覚えておき、変わったときだけ送る (GearSwap を読み込み直すと、また 1 回送る)
 local last_dp_mode = nil
 local function set_distanceplus(mode)
@@ -185,16 +219,18 @@ local function set_distanceplus(mode)
     windower.send_command('dp ' .. mode)
 end
 
+local DP_MODE = {Gun = 'gun', Bow = 'bow', Crossbow = 'xbow'}
+
+local function update_distanceplus(item_name)
+    local mode = DP_MODE[range_type_of(item_name) or '']
+    if mode then set_distanceplus(mode) end
+end
+
 function job_state_change(stateField, newValue, oldValue)
     -- 遠隔武器 (RangeWeapons) の選択が変わったとき
     if stateField == 'Range Weapons' or stateField == 'RangeWeapons' then
-        if newValue == 'アナイアレイター' or newValue == 'Annihilator' or newValue == 'フォーマルハウト' or newValue == 'アルマゲドン' then
-            -- 銃の武器が選ばれたら gun に
-            set_distanceplus('gun')
-        elseif newValue == 'ガーンデーヴァ' or newValue == 'Gandiva' then
-            -- 弓の武器が選ばれたら bow に
-            set_distanceplus('bow')
-        end
+        local entry = gear and gear[newValue]
+        update_distanceplus(type(entry) == 'table' and entry.name or newValue)
     end
 
     -- user-globals.lua に user_state_change があれば、それも呼ぶ
@@ -203,16 +239,11 @@ function job_state_change(stateField, newValue, oldValue)
     end
 end
 
--- 装備・状態が更新されたときにも、装備中の遠隔武器から確かめる
+-- 装備・状態が更新されたときにも、装備中の遠隔武器から確かめる (スパロウホークはサベッジブレード用なので対象外)
 function job_update(cmdParams, eventArgs)
     if not player or not player.equipment then return end
     local ranged_weapon = player.equipment.range
-    
-    if ranged_weapon then
-        if ranged_weapon == 'アナイアレイター' or ranged_weapon == 'Annihilator' or ranged_weapon == 'フォーマルハウト' or ranged_weapon == 'アルマゲドン' then
-            set_distanceplus('gun')
-        elseif ranged_weapon == 'ガーンデーヴァ' or ranged_weapon == 'Gandiva' then
-            set_distanceplus('bow')
-        end
+    if ranged_weapon and not ranged_weapon:find('スパロウホーク', 1, true) and ranged_weapon ~= 'Sparrowhawk' then
+        update_distanceplus(ranged_weapon)
     end
 end
